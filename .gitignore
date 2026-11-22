@@ -9,3 +9,5 @@ instance/
 *.db
 *.bak
 *.log
+*-temporario.mp4
+
