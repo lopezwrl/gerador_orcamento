@@ -1,5 +1,6 @@
 <div class="sidebar-footer">
   <span class="versao">v2.0 · <b>OrçaTech</b></span>
+  {% if current_user is defined and current_user.is_authenticated %}
   <form action="{{ url_for('auth.logout') }}" method="post" class="sair-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="btn-sair" title="Encerrar a sessão ({{ current_user.nome }})">
@@ -7,4 +8,5 @@
       Sair
     </button>
   </form>
+  {% endif %}
 </div>

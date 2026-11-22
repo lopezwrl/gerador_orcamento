@@ -25,18 +25,17 @@ _SESSION.headers.update({
     ),
     "Accept": "application/json, text/html, */*;q=0.8",
     "Accept-Language": "pt-BR,pt;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Connection": "keep-alive",
     "Referer": "https://www.ibyte.com.br/",
 })
 
 def _fmt_preco(valor):
     try:
-        s = str(valor).strip()
-        if isinstance(valor, (int, float)) and valor > 1000 and ',' not in s and '.' not in s:
-            v = float(valor) / 100
+        if isinstance(valor, (int, float)):
+            v = float(valor)
         else:
-            s = re.sub(r'[^\d,.]', '', s)
+            s = re.sub(r'[^\d,.]', '', str(valor).strip())
             if not s:
                 return 0.0, "R$ --"
             if ',' in s and '.' in s:
@@ -134,8 +133,8 @@ def _buscar_inteligentsearch(produto):
             "&__bindingId=ibyte-store_ibyte"
         )
         query = """
-        {
-          productSearch(query: "%s", from: 0, to: 9) {
+        query Search($q: String!) {
+          productSearch(query: $q, from: 0, to: 9) {
             products {
               productName
               link
@@ -143,8 +142,12 @@ def _buscar_inteligentsearch(produto):
             }
           }
         }
-        """ % produto.replace('"', '\\"')
-        r = _SESSION.post(url, json={"query": query}, timeout=10)
+        """
+        r = _SESSION.post(
+            url,
+            json={"query": query, "variables": {"q": str(produto)}},
+            timeout=10,
+        )
         if r.status_code in (403, 429):
             raise BloqueioLoja(f"iBytes respondeu HTTP {r.status_code}.")
         if r.status_code == 200:

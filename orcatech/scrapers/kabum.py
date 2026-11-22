@@ -1,6 +1,7 @@
 import requests
 import re
 import json
+from urllib.parse import quote
 from .errors import BloqueioLoja
 
 # KaBuM usa Next.js — os produtos ficam embutidos no __NEXT_DATA__ do HTML.
@@ -21,7 +22,7 @@ _SESSION.headers.update({
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Connection": "keep-alive",
     "Upgrade-Insecure-Requests": "1",
     "Sec-Fetch-Dest": "document",
@@ -96,7 +97,8 @@ def buscar_kabum(produto: str):
         pass
 
     try:
-        url = f"https://www.kabum.com.br/busca/{produto.replace(' ', '-')}"
+        slug_busca = quote(produto.strip().replace(' ', '-'), safe='-')
+        url = f"https://www.kabum.com.br/busca/{slug_busca}"
         resp = _SESSION.get(url, timeout=15)
         print(f"[KaBuM HTML] Status: {resp.status_code}")
 

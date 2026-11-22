@@ -7,7 +7,34 @@ Estratégia dupla:
 import re
 import json
 import time
+from urllib.parse import quote
 from .errors import BloqueioLoja, pagina_com_bloqueio
+
+_RE_PARCELA = re.compile(
+    r'(?:em\s+at[eé]\s+)?\d+\s*x\s*(?:de\s*)?R\$\s*[\d\.]+,\d{2}(?:\s*sem\s*juros)?',
+    re.IGNORECASE,
+)
+_RE_CASHBACK = re.compile(
+    r'(?:(?:ganhe|receba|cashback)\s+R\$\s*[\d\.]+,\d{2}|R\$\s*[\d\.]+,\d{2}\s*(?:de\s+volta|em\s+cashback))',
+    re.IGNORECASE,
+)
+
+
+def _extrair_preco_card(texto):
+    """Extrai o menor preço à vista do card, ignorando parcelas (ex.: 10x de R$ 79,90) e cashback."""
+    limpo = _RE_PARCELA.sub(' ', texto or '')
+    limpo = _RE_CASHBACK.sub(' ', limpo)
+    precos_raw = re.findall(r'R\$\s*([\d\.]+,\d{2})', limpo)
+    if not precos_raw:
+        precos_raw = re.findall(r'R\$\s*([\d\.]+,\d{2})', texto or '')
+    candidatos = []
+    for pr in precos_raw:
+        v, t = _fmt(pr)
+        if v > 0:
+            candidatos.append((v, t))
+    if not candidatos:
+        return 0.0, "R$ --"
+    return min(candidatos, key=lambda x: x[0])
 
 
 def _fmt(valor):
@@ -77,7 +104,8 @@ def _buscar_americanas(produto):
         from selenium.webdriver.support import expected_conditions as EC
         from .driver_manager import (
             obter_driver_path, aplicar_binary_location, aplicar_perfil_temporario,
-            aplicar_flags_economia_memoria, versao_principal_chrome
+            aplicar_flags_economia_memoria, versao_principal_chrome,
+            limpar_perfil_temporario,
         )
 
         options = Options()
@@ -103,18 +131,18 @@ def _buscar_americanas(produto):
         aplicar_perfil_temporario(options)
         aplicar_flags_economia_memoria(options)
 
-        driver = webdriver.Chrome(
-            service=Service(obter_driver_path()), options=options
-        )
-        driver.set_page_load_timeout(35)
-        driver.execute_script(
-            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-        )
-
+        driver = None
         produtos = []
 
         try:
-            url = f"https://www.americanas.com.br/busca/{produto.replace(' ','%20')}"
+            driver = webdriver.Chrome(
+                service=Service(obter_driver_path()), options=options
+            )
+            driver.set_page_load_timeout(35)
+            driver.execute_script(
+                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+            )
+            url = f"https://www.americanas.com.br/busca/{quote(produto.strip())}"
             print(f"[Americanas] {url}")
             driver.get(url)
 
@@ -191,17 +219,8 @@ def _buscar_americanas(produto):
                     if not nome or len(nome) <= 4:
                         continue
 
-                    # Preço — pega o MENOR valor (com desconto)
-                    precos_raw = re.findall(r'R\$\s*([\d\.]+,\d{2})', texto)
-                    preco_float, preco_texto = 0.0, "R$ --"
-                    if precos_raw:
-                        candidatos = []
-                        for pr in precos_raw:
-                            v, t = _fmt(pr)
-                            if v > 0:
-                                candidatos.append((v, t))
-                        if candidatos:
-                            preco_float, preco_texto = min(candidatos, key=lambda x: x[0])
+                    # Preço — pega o menor valor à vista (ignora parcelas como "10x de R$ 79,90")
+                    preco_float, preco_texto = _extrair_preco_card(texto)
                     if preco_float == 0:
                         continue
 
@@ -276,12 +295,19 @@ def _buscar_americanas(produto):
                                 break
 
         finally:
-            driver.quit()
+            if driver:
+                try:
+                    driver.quit()
+                except Exception:
+                    pass
+            limpar_perfil_temporario(options)
 
         com_foto = sum(1 for p in produtos if p.get("imagem"))
         print(f"[Americanas] {len(produtos)} produtos | {com_foto} com foto")
         return produtos
 
+    except BloqueioLoja:
+        raise
     except Exception as e:
         print(f"[Americanas] Erro geral: {e}")
         return []

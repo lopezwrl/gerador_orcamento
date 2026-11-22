@@ -19,9 +19,15 @@ from .scrapers.ibyte import buscar_ibyte
 from .scrapers.gshield import buscar_gshield
 from .scrapers.aliexpress import buscar_aliexpress
 from .scrapers.errors import BloqueioLoja
+from .providers import (
+    buscar_com_provider_oficial,
+    buscar_feed_afiliados_ativo,
+    circuit_breaker,
+)
 
 CACHE_HORAS = 6
 TOTAL_LOJAS = 8  # lojas nativas fixas (apenas lojas reais, sem comparadores)
+STORE_TIMEOUT_SEGUNDOS = 75
 STORE_LOCKS = {
     nome: threading.Lock()
     for nome in (
@@ -109,7 +115,7 @@ def _tokens(texto):
 
 _STOP = {
     'de','do','da','dos','das','para','com','sem','e','ou','em','um',
-    'uma','o','a','os','as','no','na','por','pro','the','and','for',
+    'uma','o','a','os','as','no','na','por','the','and','for',
     'with','la','le','global','preto','azul','branco','verde','dourado',
     'prata','roxo','rose','cinza','dual','sim','nfc','oled','lcd','ips',
     'amoled','super','novo','new','original','oficial','lacrado',
@@ -251,7 +257,7 @@ _ACESSORIOS = {
     'lente','botao','tampa','traseira','reposicao','modulo','cartao',
     'microsd','sdxc','sdhc','pendrive','toner','tinta','cartucho',
     'refil','extensor','arm','fixacao','book','livro','manual','curso',
-    'frontal','compativel','usado',
+    'frontal','usado',
 }
 
 _BUSCA_EH_ACESSORIO = {
@@ -331,10 +337,21 @@ def _filtrar(produto, produtos):
         texto_produto = ' '.join([nome, *(p.get('specs') or [])])
         nome_norm = _norm(texto_produto)
         n_tok = _tokens(texto_produto)
+        # Segmento principal do anúncio (antes de "para / compatível com ...")
+        # evita rejeitar "SSD NVMe 1TB para Notebook e Desktop" como incompatível.
+        assunto_norm = re.split(
+            r'\b(?:para|pra|for|compativel|compat|ideal)\b',
+            _norm(nome),
+            maxsplit=1,
+        )[0]
+        tokens_assunto = _tokens(assunto_norm)
 
         if not busca_eh_acessorio:
             if n_tok & _ACESSORIOS:
-                if not all(c in n_tok for c in chaves):
+                if not all(
+                    (c in n_tok) or bool(n_tok & _CATEGORIAS_PRINCIPAIS.get(c, set()))
+                    for c in chaves
+                ):
                     c_acess += 1
                     _registrar_rejeicao(
                         produto, p, 'acessorio',
@@ -369,12 +386,12 @@ def _filtrar(produto, produtos):
                     )
                     continue
 
-        if incompat and (n_tok & incompat):
+        if incompat and (tokens_assunto & incompat):
             c_incompat += 1
             _registrar_rejeicao(
                 produto, p, 'tipo',
                 _primeira_categoria(re.findall(r'\w+', _norm(nome)))[0],
-                n_tok & incompat,
+                tokens_assunto & incompat,
             )
             continue
 
@@ -393,7 +410,10 @@ def _filtrar(produto, produtos):
             resultado.append(p)
             continue
 
-        matches   = sum(1 for c in chaves if c in n_tok)
+        matches = sum(
+            1 for c in chaves
+            if (c in n_tok) or bool(n_tok & _SINONIMOS.get(c, _CATEGORIAS_PRINCIPAIS.get(c, set())))
+        )
         threshold = max(1, round(len(chaves) * 0.80))
         if matches >= threshold:
             resultado.append(p)
@@ -453,7 +473,7 @@ _CATEGORIAS_PRINCIPAIS = {
     'mouse': {'mouse'},
     'teclado': {'teclado', 'keyboard'},
     'cadeira': {'cadeira'},
-    'ssd': {'ssd'},
+    'ssd': {'ssd', 'nvme'},
     'hd': {'hd', 'hdd'},
     'memoria': {'memoria'},
     'processador': {'processador', 'cpu'},
@@ -485,8 +505,19 @@ _ACESS_ESTRITO = {
     'privacidade', 'teclado', 'headset', 'fone', 'headphone', 'earbuds',
     'earphone', 'auricular', 'kit', 'apoio', 'descanso',
 }
+# Acessórios externos que quase nunca são características embutidas de outro produto
+# (capa, película, mochila, mousepad, filtro de privacidade, etc.).
+# Características legítimas como "teclado ABNT2", "webcam HD", "cabo USB-C" ou "fonte 500W"
+# continuam bloqueadas se vierem ANTES da categoria principal, mas não derrubam o produto
+# quando aparecem como especificação no final do título.
+_ACESSORIOS_BLOQUEIO_FORTE = {
+    'capa', 'capinha', 'case', 'cases', 'mousepad', 'pad', 'almofada',
+    'mochila', 'sleeve', 'bolsa', 'maleta', 'pasta', 'bag', 'luva',
+    'pelicula', 'protetor', 'skin', 'adesivo', 'suporte', 'organizador',
+    'estojo', 'alca', 'filtro', 'privacidade', 'limpeza', 'cadeado',
+}
 _PECAS_ESTRITO = {
-    'bateria', 'memoria', 'ram', 'hd', 'hdd', 'ssd', 'nvme', 'placa',
+    'bateria', 'memoria', 'ram', 'hd', 'hdd', 'ssd', 'placa',
     'tela', 'display', 'dobradica', 'processador', 'cpu',
 }
 _CATEGORIAS_ACESSORIO = _ACESS_ESTRITO
@@ -494,7 +525,7 @@ _CATEGORIAS_NAO_PRINCIPAIS = _ACESS_ESTRITO | _PECAS_ESTRITO
 _TERMOS_CATEGORIA = set().union(*_CATEGORIAS_PRINCIPAIS.values())
 _ARQUIVO_DIAGNOSTICO_FILTRO = DEBUG_DIR / "filtro_relevancia.jsonl"
 _diagnostico_lock = threading.Lock()
-_MARCADORES_PARA = {'para', 'pra', 'p', 'for', 'compativel', 'compat', 'pro'}
+_MARCADORES_PARA = {'para', 'pra', 'p', 'for', 'compativel', 'compat'}
 _GSHIELD_CATEGORIAS_ATENDIDAS = {
     'capa', 'pelicula', 'filtro', 'mochila', 'mousepad', 'mouse', 'teclado',
     'headset', 'carregador', 'cabo', 'suporte', 'organizador',
@@ -518,6 +549,8 @@ def _primeira_categoria(tokens):
     for indice, token in enumerate(tokens):
         if token == 'mouse' and indice + 1 < len(tokens) and tokens[indice + 1] == 'pad':
             return 'mousepad', indice
+        if token == 'hd' and indice + 1 < len(tokens) and tokens[indice + 1] in {'ssd', 'nvme'}:
+            return 'ssd', indice
         for categoria, sinonimos in _CATEGORIAS_PRINCIPAIS.items():
             if token in sinonimos:
                 return categoria, indice
@@ -610,11 +643,11 @@ def _filtrar_estrito(produto, produtos, validar_termos=True):
             ):
                 motivo_rejeicao = 'categoria'
 
-        acessorios_no_item = n_tok & _CATEGORIAS_ACESSORIO
+        acessorios_fortes_no_item = n_tok & _ACESSORIOS_BLOQUEIO_FORTE
         if not motivo_rejeicao and busca_acessorio:
-            if acessorios_no_item - termos_acessorio_esperados:
+            if acessorios_fortes_no_item - termos_acessorio_esperados:
                 motivo_rejeicao = 'acessorio'
-        elif not motivo_rejeicao and acessorios_no_item:
+        elif not motivo_rejeicao and acessorios_fortes_no_item:
             motivo_rejeicao = 'acessorio'
 
         if motivo_rejeicao:
@@ -689,12 +722,21 @@ def _classificar(produtos):
         for p in produtos:
             p['tipo'] = '⭐ Custo Benefício'
         return produtos
-    menor = min(validos, key=lambda x: x['preco'])
-    maior = max(validos, key=lambda x: x['preco'])
+    precos_ord = sorted(p['preco'] for p in validos)
+    menor_preco = precos_ord[0]
+    maior_preco = precos_ord[-1]
+    if len(precos_ord) >= 6:
+        corte_premium = precos_ord[int((len(precos_ord) - 1) * 0.85)]
+    else:
+        corte_premium = maior_preco
     for p in produtos:
-        if   p['preco'] == menor['preco']: p['tipo'] = '💰 Mais Barato'
-        elif p['preco'] == maior['preco']: p['tipo'] = '🔥 Premium'
-        else:                              p['tipo'] = '⭐ Custo Benefício'
+        preco = p.get('preco', 0)
+        if preco == menor_preco:
+            p['tipo'] = '💰 Mais Barato'
+        elif preco > menor_preco and preco >= corte_premium:
+            p['tipo'] = '🔥 Premium'
+        else:
+            p['tipo'] = '⭐ Custo Benefício'
     return produtos
 
 # ═══════════════════════════════════════════════════════════════════
@@ -734,7 +776,8 @@ def _marcar(job, loja, status, n, total_lojas):
 # ═══════════════════════════════════════════════════════════════════
 
 def _cache_path(produto):
-    return os.path.join(CACHE_DIR, _norm(produto).replace(' ', '_') + '.json')
+    slug = re.sub(r'[^a-z0-9]+', '_', _norm(produto)).strip('_') or 'busca'
+    return os.path.join(CACHE_DIR, slug[:80] + '.json')
 
 def _cache_valido(produto):
     p = _cache_path(produto)
@@ -747,6 +790,27 @@ def _salvar_cache(produto, dados):
 def _ler_cache(produto):
     with open(_cache_path(produto), 'r', encoding='utf-8') as f:
         return json.load(f)
+
+
+def ler_cache_historico(produto):
+    """Lê o último cache salvo para `produto`, mesmo após expirar o TTL de 6h."""
+    caminho = _cache_path(produto)
+    if not os.path.exists(caminho):
+        return None
+    try:
+        dados = _ler_cache(produto)
+    except Exception:
+        return None
+    prods = _aplicar_filtro_estrito(produto, dados.get('produtos', []))
+    if FILTRAR_RESULTADOS:
+        prods = _filtrar(produto, prods)
+    dados['produtos'] = sorted(
+        _classificar(prods),
+        key=lambda p: (p.get('preco', 0) == 0, p.get('preco', 0)),
+    )
+    dados['do_cache'] = True
+    dados.setdefault('lojas_status', {nome: 'cache' for nome in STORE_LOCKS})
+    return dados
 
 # ═══════════════════════════════════════════════════════════════════
 # COMPARAR
@@ -863,7 +927,15 @@ def comparar(
                 try:
                     print(f"-> {nome_loja} iniciado...")
                     t0  = time.time()
-                    res = fn(produto)
+                    res = buscar_com_provider_oficial(nome_loja, produto)
+                    if res is None:
+                        if not forcar_busca and circuit_breaker.esta_aberto(nome_loja):
+                            restante = circuit_breaker.tempo_restante(nome_loja)
+                            raise BloqueioLoja(
+                                f"{nome_loja} em pausa temporária de circuit breaker ({restante}s)."
+                            )
+                        res = fn(produto)
+                    circuit_breaker.registrar_sucesso(nome_loja)
                     site = fontes_estritas.get(nome_loja)
                     if site:
                         res = _filtrar_estrito(produto, res, validar_termos=True)
@@ -876,29 +948,61 @@ def comparar(
                     return res, 'success'
                 except Exception as e:
                     print(f"[ERRO] {nome_loja} falhou: {e}")
-                    status = 'blocked' if isinstance(e, BloqueioLoja) else 'error'
+                    if isinstance(e, BloqueioLoja):
+                        circuit_breaker.registrar_bloqueio(nome_loja)
+                        status = 'blocked'
+                    else:
+                        status = 'error'
                     _marcar(job, nome_loja, status, 0, total_lojas)
                     return [], status
         finally:
             lock.release()
 
-    # ── Lojas fixas, todas em paralelo ─────────────────────────────────────
-    with ThreadPoolExecutor(max_workers=max(total_lojas, 1)) as executor:
+    # ── Lojas fixas, todas em paralelo com timeout global de segurança ─────
+    executor = ThreadPoolExecutor(max_workers=max(total_lojas, 1))
+    try:
         futuros = {
             executor.submit(_rodar, nome, fn): nome
             for nome, fn in lojas_fixas
         }
-        for futuro in as_completed(futuros):
+        pendentes = set(futuros.keys())
+        prazo = inicio + STORE_TIMEOUT_SEGUNDOS
+        while pendentes:
+            restante = prazo - time.time()
+            if restante <= 0:
+                break
+            prontos, pendentes = wait(
+                pendentes, timeout=restante, return_when=FIRST_COMPLETED
+            )
+            if not prontos:
+                break
+            for futuro in prontos:
+                nome = futuros[futuro]
+                try:
+                    res, status = futuro.result()
+                    todos.extend(res)
+                    lojas_status[nome] = status
+                except Exception as e:
+                    print(f"[Busca] Erro em futuro: {e}")
+                    lojas_status[nome] = 'error'
+
+        for futuro in pendentes:
             nome = futuros[futuro]
-            try:
-                res, status = futuro.result()
-                todos.extend(res)
-                lojas_status[nome] = status
-            except Exception as e:
-                print(f"[Busca] Erro em futuro: {e}")
-                lojas_status[nome] = 'error'
+            print(f"[TIMEOUT] {nome} excedeu {STORE_TIMEOUT_SEGUNDOS}s.")
+            lojas_status[nome] = 'error'
+            _marcar(job, nome, 'error', 0, total_lojas)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
     print(f"[Busca] Todas as lojas concluidas em {time.time() - inicio:.1f}s (paralelo)")
+
+    if lojas_incluir is None:
+        try:
+            feed_res = buscar_feed_afiliados_ativo(produto)
+            if feed_res:
+                todos.extend(_filtrar_estrito(produto, feed_res, validar_termos=False))
+        except Exception as e:
+            print(f"[Feed] Erro ao consultar feed de afiliados: {e}")
 
     todos = _deduplicar(todos)
     filtrados = _filtrar(produto, todos) if FILTRAR_RESULTADOS else list(todos)
@@ -920,7 +1024,15 @@ def comparar(
         'produtos': filtrados,
         'lojas_status': lojas_status,
     }
-    if salvar_cache and (lojas_incluir is None or len(lojas_fixas) == len(STORE_LOCKS)):
+    lojas_executadas = [
+        st for st in lojas_status.values()
+        if st not in ('not_requested', 'not_applicable')
+    ]
+    falhas = sum(1 for st in lojas_executadas if st in ('blocked', 'error', 'busy'))
+    cache_saudavel = bool(filtrados) and (
+        not lojas_executadas or falhas < len(lojas_executadas) / 2
+    )
+    if salvar_cache and cache_saudavel and (lojas_incluir is None or len(lojas_fixas) == len(STORE_LOCKS)):
         _salvar_cache(produto, dados)
     print(f"[Busca] {len(todos)} brutos -> {len(filtrados)} relevantes.")
     return dados

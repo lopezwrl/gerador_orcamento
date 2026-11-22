@@ -1,7 +1,8 @@
 import os
 from itertools import count
 
-os.environ.setdefault("TESTING", "1")
+os.environ["TESTING"] = "1"
+os.environ["DATABASE_URL"] = "sqlite://"
 
 import pytest
 

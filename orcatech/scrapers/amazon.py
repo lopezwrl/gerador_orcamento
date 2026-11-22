@@ -28,7 +28,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from .driver_manager import (
     SELENIUM_SEMAPHORE, UC_START_LOCK,
     obter_driver_path, aplicar_binary_location, aplicar_perfil_temporario,
-    versao_principal_chrome,
+    versao_principal_chrome, limpar_perfil_temporario,
 )
 from .errors import BloqueioLoja
 
@@ -188,6 +188,7 @@ def _buscar_selenium(produto):
     driver = None
     try:
         driver = webdriver.Chrome(service=Service(obter_driver_path()), options=options)
+        driver.set_page_load_timeout(35)
         driver.get(_url_busca(produto))
 
         if not _aguardar_resultados(driver, 15):
@@ -203,6 +204,7 @@ def _buscar_selenium(produto):
         return []
     finally:
         _fechar(driver)
+        limpar_perfil_temporario(options)
 
 
 # ───────────────── método 2: undetected-chromedriver ─────────────────

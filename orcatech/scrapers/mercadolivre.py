@@ -14,7 +14,7 @@ strings cdc_ no chromedriver, etc). Instale antes de rodar:
     pip install undetected-chromedriver
 """
 import re
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import undetected_chromedriver as uc
 from selenium.webdriver.common.by import By
@@ -237,7 +237,8 @@ def _buscar_mercadolivre(produto):
             )
         driver.set_page_load_timeout(45)
 
-        url = f"https://lista.mercadolivre.com.br/{produto.replace(' ', '-')}"
+        slug_ml = quote(produto.strip().replace(' ', '-'), safe='-')
+        url = f"https://lista.mercadolivre.com.br/{slug_ml}"
         print(f"[Mercado Livre] Acessando: {url}")
         driver.get(url)
 

@@ -1,0 +1,63 @@
+{% from '_macros.html' import brl -%}
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}OrçaTech{% endblock %} – OrçaTech</title>
+  <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('tema')||'light');}catch(e){}</script>
+  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon/favicon.ico') }}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon/favicon-32x32.png') }}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='favicon/favicon-16x16.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon/favicon-180x180.png') }}">
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/motion.css') }}">
+  {% block head_extra %}{% endblock %}
+  {% block extra_css %}{% endblock %}
+</head>
+<body>
+
+<div class="overlay" id="overlay" onclick="fecharMenu()"></div>
+
+<nav class="sidebar" id="sidebar" aria-label="Menu principal">
+  <div class="sidebar-header">
+    <h2>ORÇATECH</h2>
+    <div class="brand-sub">Comparador Inteligente</div>
+  </div>
+  <div class="sidebar-nav">
+    {% include '_sidebar_nav.html' %}
+  </div>
+  {% include '_sidebar_footer.html' %}
+</nav>
+
+<div class="topbar-mobile">
+  <strong>ORÇATECH</strong>
+  <button class="hamburger" id="hamburger" type="button" onclick="toggleMenu()" aria-label="Abrir menu">
+    <span></span><span></span><span></span>
+  </button>
+</div>
+
+<main class="main">
+  <div class="main-inner">
+    {% block page_header %}{% endblock %}
+
+    {% block flashes %}
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for categoria, mensagem in messages %}
+          <div class="flash-msg {{ 'erro' if categoria == 'erro' else 'sucesso' if categoria == 'sucesso' else '' }}">
+            <span>{{ mensagem }}</span>
+            {% block flash_extra %}{% endblock %}
+          </div>
+        {% endfor %}
+      {% endwith %}
+    {% endblock %}
+
+    {% block content %}{% endblock %}
+  </div>
+</main>
+
+<script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

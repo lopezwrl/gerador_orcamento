@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Entrar – OrçaTech</title>
+    <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('tema')||'light');}catch(e){}</script>
     <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon/favicon.ico') }}">
     <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon/favicon-32x32.png') }}">
     <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', filename='favicon/favicon-16x16.png') }}">
@@ -51,7 +52,6 @@
         @keyframes anel{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.5);opacity:0}}
         @keyframes girar{to{transform:rotate(360deg)}}
         @keyframes brilho{0%,100%{opacity:.55}50%{opacity:.9}}
-        @keyframes logoFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
 
         /* ============ PAINEL DA MARCA (mesma linguagem da sidebar) ============ */
         .marca{
@@ -84,7 +84,7 @@
         }
 
         .logo{animation:fadeDown .5s ease both;}
-        .logo h2{font-size:20px; font-weight:800; letter-spacing:2px; color:#fff; animation:logoFloat 4s ease-in-out .5s infinite;}
+        .logo h2{font-size:20px; font-weight:800; letter-spacing:2px; color:#fff;}
         .logo p{margin-top:6px; font-size:12px; color:rgba(255,255,255,.75);}
 
         .palco{display:flex; flex-direction:column; align-items:flex-start; gap:28px; padding:32px 0;}
@@ -245,10 +245,8 @@
             *,*::before,*::after{animation:none !important; transition:none !important;}
         }
     </style>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/animacoes.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/nav-motion.css') }}">
-<script src="{{ url_for('static', filename='js/animacoes.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/nav-motion.js') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motion.css') }}">
+<script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
 </head>
 <body>
 
@@ -342,25 +340,6 @@
 </main>
 
 <script>
-/* ---------- Tema (mesma chave 'tema' das outras telas) ---------- */
-const ICO_LUA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><path d="M12 3a6.4 6.4 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
-const ICO_SOL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
-function aplicarIconeTema(t){ document.getElementById('themeToggle').innerHTML = t === 'dark' ? ICO_SOL : ICO_LUA; }
-(function(){
-    let t = 'light';
-    try { t = localStorage.getItem('tema') || 'light'; } catch(e) {}
-    document.documentElement.setAttribute('data-theme', t);
-    aplicarIconeTema(t);
-})();
-function toggleTheme(){
-    const e = document.documentElement;
-    const n = e.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    e.setAttribute('data-theme', n);
-    try { localStorage.setItem('tema', n); } catch(err) {}
-    aplicarIconeTema(n);
-    window.dispatchEvent(new CustomEvent('temaAlterado'));
-}
-
 /* ---------- Mostrar / ocultar senha ---------- */
 (function(){
     const campo = document.getElementById('senha');

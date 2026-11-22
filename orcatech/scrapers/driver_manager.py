@@ -14,6 +14,7 @@ CORREÇÃO DESTA VERSÃO:
 """
 
 import os
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -196,7 +197,15 @@ def aplicar_perfil_temporario(options):
     options.add_argument("--no-first-run")
     options.add_argument("--no-default-browser-check")
     options.add_argument("--remote-allow-origins=*")
+    options._orcatech_temp_dir = pasta
     return options
+
+
+def limpar_perfil_temporario(options_or_path):
+    """Remove o diretório temporário de perfil do Chrome criado nesta sessão."""
+    pasta = getattr(options_or_path, "_orcatech_temp_dir", options_or_path)
+    if pasta and isinstance(pasta, (str, os.PathLike)):
+        shutil.rmtree(pasta, ignore_errors=True)
 
 
 def _resolver_caminho() -> str:

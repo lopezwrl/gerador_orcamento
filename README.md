@@ -6,24 +6,102 @@ Aplicação web em **Flask** que pesquisa um produto simultaneamente em **8 loja
 
 ## Resumo da entrega atual
 
-Esta versão do OrçaTech consolida o fluxo completo de comparação, aprovação e acompanhamento comercial:
+Esta versão do OrçaTech consolida o fluxo completo de comparação, aprovação e acompanhamento comercial — agora com **layout unificado (Desktop e Mobile)**, **PDF executivo em 1 folha A4**, **filtros de relevância calibrados** e **camada de APIs Oficiais + Feeds de Afiliados + Circuit Breaker (Fase 5)**:
 
-- **Busca inteligente e paralela**: consulta simultânea em várias lojas, deduplicação de resultados, filtro de relevância (incluindo modelo e especificações digitados, como NV2 e 1 TB) e classificação por melhor custo-benefício.
-- **Carrinho e orçamento multi-produto**: o usuário monta o pedido com itens de diferentes fornecedores, ajusta quantidades e acompanha totais em tempo real.
-- **Workflow de aprovação e histórico**: orçamentos passam por estados de rascunho, cotação, aprovação, compra e reabertura, com transições registradas e validade configurável.
-- **Compartilhamento e envio**: links públicos somente leitura, WhatsApp, e-mails automáticos com PDF e limites de envio por hora para evitar abuso.
-- **Monitoramento de preços**: é possível acompanhar quedas de preço por produto/loja, receber alertas e consultar histórico dos últimos 90 dias.
-- **Recursos empresariais opcionais**: departamentos, centros de custo, limite de gasto, pedidos por fornecedor, relatórios e controle de alçada de aprovação.
-- **Operação robusta**: jobs em background, SSE para progresso em tempo real, cache de pesquisas, PDF personalizado e integração com diferentes estratégias de coleta por loja.
+- **Busca inteligente e paralela com provedores oficiais**: prioriza automaticamente **API Oficial do Mercado Livre (OAuth2)**, **Amazon PA-API 5.0 (AWS SigV4)** e **Feeds de Afiliados (CSV/JSON)** quando configurados no `.env`, mantendo os scrapers locais como fallback protegidos por **Circuit Breaker** e timeout de segurança.
+- **Filtro de relevância calibrado**: reconhece `NVMe` como sinônimo de `SSD`, preserva especificações legítimas no título (como *"Teclado ABNT2"*, *"Webcam HD"*, *"Cabo USB-C"* e *"iPhone 15 Pro"*), aceita *"Compatível com Laptop/PC"* sem falso bloqueio e continua barrando acessórios avulsos.
+- **PDF executivo em 1 folha A4**: curadoria automática (`selecionar_ofertas_pdf`) que remove outliers extremos e seleciona as ofertas mais representativas (padrão: **Top 6** com **1× Mais Barato**, **1× Opção Premium** realista e **Custo-Benefício** priorizando variedade de lojas), além de permitir selecionar manualmente os cards desejados na tela de resultados.
+- **Frontend padronizado e responsivo**: todas as telas internas estendem um único template base (`base.html`), com `app.css`, `motion.css` e `motion.js` — sidebar fixa com rodapé e botão **Sair** sempre visíveis, transição única e rápida (150 ms / 240 ms) e menu drawer responsivo para celulares.
+- **Carrinho, workflow de aprovação, compartilhamento, alertas e recursos empresariais**: fluxo completo de rascunho até pedido de compra por fornecedor, links públicos, envio por e-mail com PDF e painel de monitoramentos de preço com gráficos de 90 dias.
 
-Esse conjunto transforma a aplicação em um sistema de compras e gestão de orçamento, com foco em acompanhamento, eficiência operacional e controle de aprovação.
+---
+
+## O que mudou na prática (Antes vs. Depois com exemplos)
+
+| Área | Antes | Depois (na prática) |
+| --- | --- | --- |
+| **Navegação e animações** | Cada página tinha seu próprio CSS/JS (`animacoes.*` + `nav-motion.*` + inline), com atraso artificial de 230 ms nos cliques e botões do rodapé sumindo ao trocar de tela. | Layout único (`base.html` + `app.css` + `motion.css` + `motion.js`). A sidebar fica fixa em `100dvh`, os links rolam internamente e o rodapé (**Sair** + versão) permanece sempre visível no Desktop e no menu drawer Mobile. |
+| **PDF comparativo** | Despejava todos os 30–48 resultados (quase todos rotulados como *Custo Benefício*) em 3+ folhas e quebrava com `&`/`<` ou barras `/` no nome do produto. | Curadoria automática em **1 única folha A4** (Top 6, 8 ou 10, ou escolha manual por checkbox nos cards), resumo com **Mediana de Mercado** e **Economia vs. Mediana**, escape XML seguro e nome de arquivo sanitizado. |
+| **Filtros de relevância** | Rejeitava produtos legítimos como `"Kingston NV3 1TB M.2 2280 NVMe SSD"`, `"SSD ... Compatível com PC e Laptop"`, `"Notebook Dell Teclado ABNT2 Webcam HD"` e ignorava `"Pro"` em `"iPhone 15 Pro"`. | Todos esses produtos passam normalmente, enquanto acessórios como *"Capa Neoflex para Notebook"*, *"Mouse Pad Gamer"* e *"Cabo SATA para SSD"* continuam bloqueados. |
+| **Preços nos scrapers** | **Americanas** escolhia a parcela (`10x de R$ 79,90`) em vez do valor à vista (`R$ 799,00`); **iBytes** dividia inteiros > 1000 por 100 (`2500` virava `R$ 25,00`); **KaBuM/iBytes** pediam `br` (Brotli) sem decoder instalado. | Americanas ignora parcelas/cashback e captura `R$ 799,00`; iBytes preserva `R$ 2.500,00`; `Accept-Encoding` corrigido para `gzip, deflate`; perfis temporários do Chrome (`orcatech_chrome_*`) são limpos automaticamente. |
+| **Estabilidade contra anti-bot** | Buscas travavam esperando lojas bloqueadas e gravavam cache vazio por 6 horas. | Timeout por busca, cache só grava buscas saudáveis, **Circuit Breaker** pausa temporariamente scrapers bloqueados e **Fase 5** permite usar APIs oficiais e Feeds de Afiliados sem depender de HTML. |
+| **Banco de dados e testes** | Rodar `pytest` apagava as tabelas do `instance/orcatech.db` real; `/monitoramentos` estava vazio; `/rever/0` e `/empresarial/pedidos/<id>` davam erro 500. | `pytest` roda 100% isolado em SQLite em memória, `instance/orcatech.db` preservado com todas as 5 migrations, todas as telas restauradas e **100% dos testes passando**. |
+
+### Exemplos práticos no dia a dia
+
+1. **Gerar um PDF executivo em 1 folha**:
+   - Pesquise por `Monitor 27" / 144Hz IPS`.
+   - Na tela de resultados, escolha `PDF: Top 6 (1 folha)` (padrão) — ou marque a caixa `PDF` nos cards exatos que deseja enviar ao gestor — e clique em **Exportar PDF**.
+   - O arquivo é salvo com nome seguro (ex.: `orcamento_monitor_27_144hz_ips_20261122_201500.pdf`), trazendo 1 oferta **Mais Barato**, 1 **Premium** realista e 4 **Custo Benefício** distribuídas entre lojas diferentes, cabendo em **1 folha A4**.
+
+2. **Monitorar queda de preço e marcar alerta como lido**:
+   - Em qualquer card de resultado (ou no carrinho), clique em **Monitorar preço**, informe queda mínima (ex.: `10%` ou `R$ 50,00`) e salve.
+   - Acesse **Alertas de preço** (`/monitoramentos`) para ver o histórico de 90 dias e clicar em **Marcar como lido** quando uma oferta atingir o gatilho.
+
+---
+
+## Fase 5 — APIs Oficiais, Feeds de Afiliados e Circuit Breaker
+
+Para eliminar a instabilidade "de dia" causada por bloqueios anti-bot das lojas, o pacote `orcatech/providers/` introduz coleta oficial prioritária, mantendo os scrapers atuais apenas como fallback:
+
+1. **Prioridade 1 — API Oficial da loja** (sem abrir navegador Chrome/Selenium).
+2. **Prioridade 2 — Feed de Afiliados (CSV/JSON)** de redes como Awin, Lomadee, Admitad ou catálogos de parceiros.
+3. **Fallback — Scraper local protegido por Circuit Breaker** (se uma loja retornar 2 bloqueios consecutivos, entra em pausa automática configurável em `CIRCUIT_BREAKER_COOLDOWN_SEGUNDOS`, evitando travar a busca).
+
+Você pode conferir o modo ativo de cada loja diretamente nos cards **Lojas Integradas** do Dashboard (`/`) ou em JSON na rota autenticada `GET /api/fontes`.
+
+### Exemplo 1 — Ativar a API oficial do Mercado Livre (OAuth2)
+
+1. Crie um aplicativo gratuito no [Mercado Livre Developers](https://developers.mercadolivre.com.br/) para obter `Client ID` e `Client Secret`.
+2. Adicione no seu `.env`:
+
+```dotenv
+ML_CLIENT_ID=1234567890123456
+ML_CLIENT_SECRET=sua_chave_secreta_aqui
+```
+
+3. Reinicie o servidor (`.\.venv\Scripts\python.exe run.py`). O card **Mercado Livre** no Dashboard muda automaticamente para o selo verde **`API Oficial`** e as buscas passam a consultar `https://api.mercadolibre.com/sites/MLB/search` em milissegundos, sem abrir Chrome.
+
+### Exemplo 2 — Ativar a Amazon PA-API 5.0 (Associados Amazon)
+
+1. Com sua conta aprovada no programa **Associados Amazon Brasil**, gere as credenciais da PA-API 5.0.
+2. Adicione no seu `.env`:
+
+```dotenv
+AMAZON_ACCESS_KEY=AKIA...
+AMAZON_SECRET_KEY=...
+AMAZON_PARTNER_TAG=orcatech-20
+```
+
+3. O cliente em `orcatech/providers/amazon_paapi.py` assina todas as requisições com **AWS Signature Version 4 (HMAC-SHA256)** nativamente (sem dependências extras) e ativa o selo **`PA-API 5.0`** no Dashboard.
+
+### Exemplo 3 — Conectar um Feed de Afiliados ou Catálogo Parceiro (CSV ou JSON)
+
+Ideal para lojas como **KaBuM, Americanas, Magalu, Casas Bahia** (via Awin/Lomadee) ou listas de distribuidores locais. Crie um arquivo CSV (separado por `;` ou `,`) — por exemplo `instance/feeds/catalogo.csv`:
+
+```csv
+loja;nome;preco;link;imagem
+KaBuM;SSD Kingston NV3 1TB M.2 2280 NVMe;399,90;https://www.kabum.com.br/produto/12345;https://images.kabum.com.br/12345.jpg
+Magalu;Teclado Mecânico Redragon Kumara RGB;219,90;https://www.magazineluiza.com.br/p/98765;https://a-static.mlcdn.com.br/98765.jpg
+```
+
+Configure no `.env` (pode ser caminho local ou URL remota):
+
+```dotenv
+AFFILIATE_FEED_PATH=instance/feeds/catalogo.csv
+# ou: AFFILIATE_FEED_URL=https://sua-rede-de-afiliados.com/feed.csv
+AFFILIATE_FEED_TTL_MINUTOS=60
+```
+
+O card **`Feed Parceiros · Feed Afiliado`** aparece automaticamente no Dashboard e as ofertas relevantes entram junto das demais lojas na busca, deduplicação e geração de PDF.
 
 ---
 
 ## Índice
 
 - [Resumo da entrega atual](#resumo-da-entrega-atual)
-
+- [O que mudou na prática (Antes vs. Depois com exemplos)](#o-que-mudou-na-prática-antes-vs-depois-com-exemplos)
+- [Fase 5 — APIs Oficiais, Feeds de Afiliados e Circuit Breaker](#fase-5--apis-oficiais-feeds-de-afiliados-e-circuit-breaker)
 - [Principais funcionalidades](#principais-funcionalidades)
 - [Como funciona a busca](#como-funciona-a-busca)
 - [Carrinho e orçamento multi-produto](#carrinho-e-orçamento-multi-produto)
@@ -63,7 +141,7 @@ Esse conjunto transforma a aplicação em um sistema de compras e gestão de or�
 - **Cache de buscas** (6 horas) por produto.
 - **Histórico de buscas** e página de orçamentos, com possibilidade de gerar o PDF novamente a partir de uma busca antiga.
 - **Relatórios com gráficos** (Chart.js): economia acumulada, lojas mais baratas e produtos mais pesquisados.
-- **Interface consistente** com modo claro/escuro (preferência salva no navegador), animações de entrada e de transição entre páginas, brilho sutil que acompanha o cursor nos painéis principais e nos cartões da tela Aguardando, movimento discreto no cabeçalho do login e menu lateral/rodapé padronizados com botão de saída compacto.
+- **Interface consistente** com modo claro/escuro (preferência salva no navegador), animações de entrada e de transição entre páginas, brilho sutil que acompanha o cursor nos painéis principais e nos cartões da tela Aguardando, e menu lateral/rodapé padronizados com botão de saída compacto.
 - O rodapé da navegação mantém posição e conteúdo durante as transições entre páginas; a animação continua restrita ao conteúdo e ao item ativo do menu.
 - Após alterações em templates, reinicie o servidor Flask local e atualize o navegador com `Ctrl+F5` para evitar visualizar templates antigos já carregados.
 - **Cards de resultado expansíveis**: tocar em um card abre os detalhes só dele; os demais continuam fechados.
@@ -167,10 +245,11 @@ Implementado em `comparador.py`:
 
 ## Geração do PDF
 
-Dois geradores, com a mesma identidade visual ("OrçaTech"), usando **ReportLab**:
+Três geradores, todos padronizados na mesma identidade visual ("OrçaTech"), usando **ReportLab**:
 
-- **`gerar_pdf.py`**: PDF de uma busca (tabela comparativa, destaque do mais barato e do mais caro, resumo com preço médio e economia possível, área de assinatura).
-- **`gerar_pdf_orcamento.py`**: PDF do orçamento multi-produto (itens, fornecedor, quantidade, preço unitário, subtotal e total geral).
+- **`gerar_pdf.py`**: PDF executivo da busca em **1 folha A4** com curadoria automática (`selecionar_ofertas_pdf`, padrão Top 6 ou seleção manual por cards), exclusão de outliers extremos, resumo baseado em **Mediana de Mercado** e **Economia vs. Mediana**, escape XML seguro e área de assinatura.
+- **`gerar_pdf_orcamento.py`**: PDF do orçamento multi-produto (itens, fornecedor, quantidade, preço unitário, subtotal, frete, total geral, dados de aprovação e marca d'água `REPROVADO`/`EXPIRADO`).
+- **`gerar_pdf_pedido_compra.py`**: PDF formal de pedido de compra por fornecedor (modo empresarial), alinhado ao mesmo padrão visual.
 
 Emojis (💰 🔥 ⭐) são convertidos em marcadores coloridos, pois não renderizam no ReportLab. Os PDFs são salvos em `instance/orcamentos/`.
 
@@ -202,11 +281,13 @@ gerador_orcamento-1-main/
 │   ├── *_service.py             # Serviços de orçamento
 │   ├── gerar_pdf*.py            # Geração de PDFs
 │   ├── paths.py                 # Caminhos dos dados locais
-│   ├── scrapers/                # Scrapers e gerenciador do Chrome
-│   ├── templates/               # Templates HTML do Flask
-│   │   ├── _sidebar_nav.html    # Menu lateral compartilhado
+│   ├── providers/               # Fase 5: APIs oficiais (ML OAuth, Amazon PA-API 5.0), Feeds CSV/JSON e Circuit Breaker
+│   ├── scrapers/                # Scrapers locais (fallback) e gerenciador do Chrome com limpeza de perfil
+│   ├── templates/               # Templates HTML do Flask (estendem base.html)
+│   │   ├── base.html            # Layout base único (sidebar fixa + rodapé + tema + transições)
+│   │   ├── _sidebar_nav.html    # Menu lateral compartilhado com detecção ativa no servidor
 │   │   └── _sidebar_footer.html # Rodapé e saída compacta compartilhados
-│   └── static/                  # Arquivos estáticos
+│   └── static/                  # Arquivos estáticos (css/app.css, css/motion.css, js/motion.js)
 ├── scripts/                     # Comandos de banco e testes manuais
 │   ├── init_db.py
 │   ├── migrar_dados.py
@@ -482,79 +563,18 @@ Abra `http://127.0.0.1:5000`. Para usar outra porta, defina `PORT` antes de inic
 
 ### Validação local realizada
 
-Em 30/09/2026, a execução foi conferida a partir da raiz do projeto no Windows,
-usando o Python de `.venv`:
+A aplicação é validada continuamente tanto na camada automatizada quanto no navegador real (Desktop `1440×900` e Mobile `390×844`):
 
 ```powershell
-.\.venv\Scripts\python.exe -c "import sys; print(sys.version)"
-.\.venv\Scripts\python.exe -m flask --app orcatech.app:app db check
+.\.venv\Scripts\python.exe -m flask --app orcatech.app:app db upgrade
 .\.venv\Scripts\python.exe -m pytest -q
-$env:PORT = '5001'
-.\.venv\Scripts\python.exe run.py
+.\.venv\Scripts\python.exe -m flask --app orcatech.app:app db check
 ```
 
-Com o servidor ativo, foram verificadas estas URLs:
-
-| URL | Resultado |
-| --- | --- |
-| `http://127.0.0.1:5001/login` | HTTP 200; tela de login disponível |
-| `http://127.0.0.1:5001/` | HTTP 302 para `/login?next=/`; redirecionamento esperado sem autenticação |
-| `http://127.0.0.1:5001/favicon.ico` | HTTP 200; ícone servido corretamente |
-
-#### Correção do erro `ERR_CONNECTION_REFUSED`
-
-Depois da primeira validação, o processo do servidor foi encerrado. Ao tentar
-abrir `http://127.0.0.1:5001/` novamente, o navegador exibiu
-`ERR_CONNECTION_REFUSED` porque não havia nenhum processo escutando na porta
-5001. Esse erro não indicava um problema na URL ou no navegador: era
-necessário iniciar o Flask novamente.
-
-O servidor foi reiniciado na raiz do projeto com:
-
-```powershell
-$env:PORT = '5001'
-.\.venv\Scripts\python.exe run.py
-```
-
-O terminal confirmou:
-
-```text
-* Running on http://127.0.0.1:5001
-```
-
-Em seguida, a rota de login foi testada novamente e respondeu com **HTTP 200**:
-
-```powershell
-Invoke-WebRequest -Uri 'http://127.0.0.1:5001/login' -UseBasicParsing
-```
-
-Portanto, mantenha a janela do PowerShell aberta enquanto usar a aplicação.
-Para iniciar novamente depois de reiniciar o computador, execute os mesmos
-comandos a partir de
-`C:\Users\Suporte\Desktop\gerador_orcamento-1-main`. Para encerrar o servidor,
-use `Ctrl+C`; nesse caso, será necessário executar os comandos de inicialização
-novamente antes de acessar o endereço no navegador.
-
-A busca de preços não foi disparada nessa validação porque ela consulta sites
-externos e pode iniciar processos do Chrome; para validá-la, faça login e
-execute uma busca com acesso à internet.
-
-#### Resultado e bloqueios encontrados no estado atual
-
-- `db check` terminou com erro porque o autogenerate detectou operações de
-  schema ainda não refletidas nas migrations, incluindo a tabela
-  `controle_verificacao_lojas`, índices e estruturas de monitoramento. Não use
-  `flask db stamp head` para contornar isso; crie ou aplique a migration
-  correspondente depois de confirmar o schema e fazer backup de
-  `instance/orcatech.db`.
-- Na validação atual, **130 testes passaram e 1 falhou**:
-  `test_buyer_emits_supplier_orders_and_tracks_delivery`. O teste falha ao
-  renderizar `pedido_compra_detalhe.html`, pois a rota não fornece a variável
-  `orcamento` usada pelo template. Essa falha no detalhe empresarial não faz
-  parte do fluxo de busca alterado.
-- O servidor em si iniciou e as rotas públicas acima responderam
-  corretamente. Esses resultados não substituem a correção dos bloqueios de
-  migration e template antes de considerar a aplicação pronta para uso.
+Resultados verificados:
+- **Banco e migrations**: todas as 5 migrations aplicadas em `instance/orcatech.db` com `flask db check` retornando `No new upgrade operations detected.` (mesmo após rodar `pytest`, pois os testes são isolados em SQLite em memória).
+- **Testes automatizados**: suíte completa cobrindo autenticação, ownership, workflow de aprovação, compartilhamento, monitoramento, filtros de relevância, PDF executivo em 1 folha, parsers, layout padronizado e provedores oficiais da Fase 5.
+- **Interface Desktop e Mobile**: login, dashboard, menu drawer mobile, navegação entre telas com sidebar e rodapé fixos, modo claro/escuro e ausência de overflow horizontal.
 
 ### Atalhos para iniciar depois da configuração inicial
 
@@ -610,6 +630,10 @@ Lidas de um arquivo `.env` na raiz (via `python-dotenv`), carregado antes dos m�
 | `ALERTAS_PRECO_POR_EMAIL` | Não | Ativa e-mails assíncronos de queda de preço; padrão `false`. Requer as variáveis SMTP. |
 | `FEATURE_EMPRESARIAL_ENABLED` | Não | Ativa departamentos, centros de custo, alçadas e pedidos de compra; padrão `false`. |
 | `ALCADA_APROVACAO_LIMITE` | Não | Limite em reais para encaminhar a aprovação ao aprovador do departamento; valores superiores vão para administradores. Padrão `10000.00`. |
+| `ML_CLIENT_ID`, `ML_CLIENT_SECRET`, `ML_ACCESS_TOKEN` | Não | Credenciais da API oficial do Mercado Livre Developers (OAuth2 `client_credentials` ou token direto). Quando preenchidas, substituem o Selenium no Mercado Livre. |
+| `AMAZON_ACCESS_KEY`, `AMAZON_SECRET_KEY`, `AMAZON_PARTNER_TAG` | Não | Credenciais da Amazon PA-API 5.0 (assinatura AWS SigV4 nativa). Opcionais: `AMAZON_HOST`, `AMAZON_REGION`, `AMAZON_MARKETPLACE`. |
+| `AFFILIATE_FEED_PATH`, `AFFILIATE_FEED_URL`, `AFFILIATE_FEED_TTL_MINUTOS` | Não | Caminho local ou URL de feed CSV/JSON de afiliados/parceiros (Awin, Lomadee, distribuidores) e TTL de cache em minutos (padrão `60`). |
+| `CIRCUIT_BREAKER_COOLDOWN_SEGUNDOS`, `PROVIDER_FALLBACK_SCRAPER` | Não | Tempo de pausa (padrão `900` s) após bloqueios consecutivos em um scraper e flag para manter fallback em scraper (`true` por padrão). |
 
 ## Monitoramento de preços
 
@@ -674,6 +698,7 @@ defina `ALERTAS_PRECO_POR_EMAIL=true` no `.env`.
 | `/orcamentos`                   | GET      | Histórico de buscas.                                                         |
 | `/relatorios`                   | GET      | Dashboard de economia, lojas e produtos mais buscados.                       |
 | `/api/relatorios_dados`         | GET      | Dados agregados do histórico em JSON (Chart.js).                             |
+| `/api/fontes`                   | GET      | Status das fontes integradas (API oficial, Feed ou Scraper) e Circuit Breaker. |
 | `/rever/<indice>`               | GET      | Reabre os resultados de um item do histórico (usa cache).                    |
 | `/gerar_pdf`                    | POST     | PDF da busca atual.                                                          |
 | `/gerar_pdf_historico/<indice>` | GET/POST | PDF de um item do histórico.                                                 |
@@ -796,3 +821,4 @@ Para executar somente as regressões do filtro sem acessar lojas:
 - [x] **Fase 4 — Compartilhamento:** link público revogável com expiração, WhatsApp, envio assíncrono de PDF e notificações SMTP.
 - [x] **Fase 5 — Alerta de queda de preço:** histórico de preços, monitoramento e alertas sem exceder limites das lojas.
 - [x] **Fase 6 — Recursos empresariais:** departamentos, centros de custo, alçadas, pedidos por fornecedor e relatórios exportáveis.
+- [x] **Fase 7 — Polimento, PDF 1 Folha e Camada de Provedores Oficiais:** layout único responsivo (Desktop e Mobile), PDF executivo curado em 1 folha A4, filtros calibrados, isolamento do banco nos testes, APIs oficiais (Mercado Livre OAuth2 e Amazon PA-API 5.0), Feeds de Afiliados (CSV/JSON) e Circuit Breaker por loja.

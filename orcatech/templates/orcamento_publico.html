@@ -37,17 +37,13 @@ table{width:100%;min-width:680px;border-collapse:collapse}
 th{padding:12px 16px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted2);background:var(--surface2)}
 td{padding:12px 16px;border-top:1px solid var(--border)}tbody tr:hover{background:var(--surface2)}
 .total{text-align:right;font-size:21px;font-weight:800;color:var(--navy);margin-top:16px}[data-theme='dark'] .total{color:var(--text)}
-@view-transition{navigation:auto}
-main{view-transition-name:app-content}
 svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 </style>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/animacoes.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/nav-motion.css') }}">
-<script src="{{ url_for('static', filename='js/animacoes.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/nav-motion.js') }}" defer></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/motion.css') }}">
+<script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
 </head>
 <body>
-<main>
+<main class="public-main">
   <div class="header-top">
     <div>
       <h1>ORÇATECH</h1>
@@ -85,9 +81,5 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stro
     {% if orcamento.condicoes_comerciais %}<p style="margin-top:12px"><strong>Condições comerciais:</strong> {{ orcamento.condicoes_comerciais }}</p>{% endif %}
   </section>
 </main>
-
-<script>
-function toggleTheme(){var n=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';localStorage.setItem('tema',n);document.documentElement.setAttribute('data-theme',n)}
-</script>
 </body>
 </html>

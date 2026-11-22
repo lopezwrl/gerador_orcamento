@@ -9,8 +9,10 @@ from flask import (
 )
 from .comparador import (
     comparar,
+    ler_cache_historico,
     TOTAL_LOJAS,
 )
+from .providers import status_fontes
 from .gerar_pdf import gerar_pdf
 from .scrapers.driver_manager import pre_aquecer
 from .models import db
@@ -34,11 +36,14 @@ from .models import AlertaPreco, Usuario
 INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
 app = Flask(__name__, instance_path=str(INSTANCE_DIR), instance_relative_config=True)
 
-app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
-    "DATABASE_URL", "sqlite:///orcatech.db"
+_em_teste = os.environ.get("TESTING") == "1"
+app.config["SQLALCHEMY_DATABASE_URI"] = (
+    "sqlite://"
+    if _em_teste and "DATABASE_URL" not in os.environ
+    else os.environ.get("DATABASE_URL", "sqlite:///orcatech.db")
 )
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["TESTING"] = os.environ.get("TESTING") == "1"
+app.config["TESTING"] = _em_teste
 app.config["DEBUG"] = os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true", "yes"}
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -208,24 +213,52 @@ from .paths import HISTORICO_FILE
 
 _jobs = {}
 _jobs_lock = threading.Lock()
+_historico_lock = threading.Lock()
+_JOB_TTL_SEGUNDOS = 7200
+_JOB_MAX_MEMORIA = 100
+
+
+def _limpar_jobs_antigos():
+    """Remove jobs finalizados antigos para evitar crescimento infinito em memória."""
+    agora = time.time()
+    expirados = [
+        jid for jid, j in _jobs.items()
+        if j.get("status") in ("done", "error")
+        and (agora - j.get("criado_ts", agora)) > _JOB_TTL_SEGUNDOS
+    ]
+    for jid in expirados:
+        _jobs.pop(jid, None)
+    if len(_jobs) > _JOB_MAX_MEMORIA:
+        finalizados = sorted(
+            (
+                (j.get("criado_ts", 0), jid)
+                for jid, j in _jobs.items()
+                if j.get("status") in ("done", "error")
+            )
+        )
+        for _, jid in finalizados[: len(_jobs) - _JOB_MAX_MEMORIA]:
+            _jobs.pop(jid, None)
 
 
 def ler_historico():
-    if not os.path.exists(HISTORICO_FILE):
-        return []
-    with open(HISTORICO_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+    with _historico_lock:
+        if not os.path.exists(HISTORICO_FILE):
+            return []
+        try:
+            with open(HISTORICO_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return []
 
 
 def salvar_historico(produto, produtos):
-    historico = ler_historico()
     validos = [p for p in produtos if p.get("preco", 0) > 0]
     if not validos:
         return
     mais_barato = min(validos, key=lambda x: x["preco"])
     premium     = max(validos, key=lambda x: x["preco"])
     economia    = economia_mesmo_modelo(validos)
-    historico.append({
+    registro = {
         "data": datetime.now().strftime("%d/%m/%Y %H:%M"),
         "produto": produto,
         "total": len(produtos),
@@ -236,9 +269,21 @@ def salvar_historico(produto, produtos):
         "premium_preco": premium["preco_texto"],
         "premium_site":  premium["site"],
         "economia": f"R$ {economia:,.2f}".replace(',','X').replace('.',',').replace('X','.')
-    })
-    with open(HISTORICO_FILE, "w", encoding="utf-8") as f:
-        json.dump(historico, f, ensure_ascii=False, indent=2)
+    }
+    with _historico_lock:
+        if os.path.exists(HISTORICO_FILE):
+            try:
+                with open(HISTORICO_FILE, "r", encoding="utf-8") as f:
+                    historico = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                historico = []
+        else:
+            historico = []
+        historico.append(registro)
+        tmp = str(HISTORICO_FILE) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(historico, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, HISTORICO_FILE)
 
 
 def economia_mesmo_modelo(produtos):
@@ -318,15 +363,20 @@ def _worker(job_id, produto, forcar):
 def home():
     ultima    = ultima_pesquisa()
     historico = ler_historico()
-    return render_template('index.html', ultima=ultima, historico=historico)
+    return render_template(
+        'index.html',
+        ultima=ultima,
+        historico=historico,
+        fontes=status_fontes(),
+    )
 
 
-@app.route('/buscar', methods=['POST'])
-def buscar():
-    produto     = request.form.get('produto', '').strip() or 'tecnologia'
-    solicitante = current_user.nome
-    forcar      = request.form.get('forcar_busca') == '1'
+@app.route('/api/fontes')
+def api_fontes():
+    return jsonify({"fontes": status_fontes()})
 
+
+def _iniciar_job_busca(produto, solicitante, forcar=False):
     job_id = secrets.token_urlsafe(12)
 
     lojas_base = {
@@ -340,24 +390,36 @@ def buscar():
         "aliexpress":   {"status": "pending", "count": 0},
     }
 
-    _jobs[job_id] = {
-        "status": "pending",
-        "usuario_id": current_user.id,
-        "produto": produto,
-        "solicitante": solicitante,
-        "resultado": None,
-        "progresso": 0,
-        "lojas": lojas_base,
-        "produtos_encontrados": 0,
-    }
+    with _jobs_lock:
+        _limpar_jobs_antigos()
+        _jobs[job_id] = {
+            "status": "pending",
+            "criado_ts": time.time(),
+            "usuario_id": current_user.id,
+            "produto": produto,
+            "solicitante": solicitante,
+            "resultado": None,
+            "progresso": 0,
+            "lojas": lojas_base,
+            "produtos_encontrados": 0,
+        }
 
     t = threading.Thread(
         target=_worker,
         args=(job_id, produto, forcar),
-        daemon=True
+        daemon=True,
     )
     t.start()
+    return job_id
 
+
+@app.route('/buscar', methods=['POST'])
+def buscar():
+    produto     = request.form.get('produto', '').strip() or 'tecnologia'
+    solicitante = current_user.nome
+    forcar      = request.form.get('forcar_busca') == '1'
+
+    job_id = _iniciar_job_busca(produto, solicitante, forcar=forcar)
     return redirect(url_for('aguardando', job_id=job_id, solicitante=solicitante))
 
 
@@ -419,8 +481,20 @@ def stream(job_id):
         while True:
             with _jobs_lock:
                 job = _jobs.get(job_id)
+                if job:
+                    estado = {
+                        "status": job.get("status", "pending"),
+                        "progresso": job.get("progresso", 0),
+                        "lojas": {
+                            k: dict(v) if isinstance(v, dict) else v
+                            for k, v in job.get("lojas", {}).items()
+                        },
+                        "produtos_encontrados": job.get("produtos_encontrados", 0),
+                    }
+                else:
+                    estado = None
 
-            if not job:
+            if not estado:
                 tentativas_sem_job += 1
                 # Job pode ainda não ter sido registrado por uma fração de
                 # segundo (corrida entre o redirect e a thread). Só desiste
@@ -430,13 +504,6 @@ def stream(job_id):
                     break
                 time.sleep(0.3)
                 continue
-
-            estado = {
-                "status": job.get("status", "pending"),
-                "progresso": job.get("progresso", 0),
-                "lojas": job.get("lojas", {}),
-                "produtos_encontrados": job.get("produtos_encontrados", 0),
-            }
 
             if estado != ultimo_estado:
                 yield f"data: {json.dumps(estado)}\n\n"
@@ -550,20 +617,59 @@ def rever(indice):
         return redirect(url_for('orcamentos'))
     item    = historico[indice]
     produto = item['produto']
-    resultado = comparar(produto, forcar_busca=False)
+    resultado = ler_cache_historico(produto)
+    if resultado is None:
+        if app.config.get("TESTING"):
+            resultado = comparar(produto, forcar_busca=False)
+        else:
+            job_id = _iniciar_job_busca(produto, current_user.nome, forcar=False)
+            return redirect(url_for('aguardando', job_id=job_id, solicitante=current_user.nome))
     return render_template('resultados.html',
                            produto=produto,
-                           solicitante='',
+                           solicitante=current_user.nome,
                            produtos=resultado['produtos'],
-                           do_cache=resultado['do_cache'])
+                           do_cache=resultado['do_cache'],
+                           lojas_status=resultado.get('lojas_status', {}))
+
+
+def _filtrar_selecionados_pdf(produtos, selecionados_raw):
+    if not selecionados_raw:
+        return None
+    chaves = set(selecionados_raw)
+    escolhidos = [
+        p for p in produtos
+        if f"{p.get('site', '')}|{p.get('nome', '')}|{p.get('preco', 0)}" in chaves
+    ]
+    return escolhidos or None
 
 
 @app.route('/gerar_pdf', methods=['POST'])
 def baixar_pdf():
     produto     = request.form.get('produto', 'produto')
-    solicitante = request.form.get('solicitante', '')
-    resultado   = comparar(produto)
-    caminho_pdf = gerar_pdf(produto, resultado['produtos'], solicitante)
+    solicitante = request.form.get('solicitante', '') or current_user.nome
+    try:
+        limite = int(request.form.get('limite', '6'))
+    except ValueError:
+        limite = 6
+    limite = max(3, min(limite, 15))
+    lojas_filtro = request.form.getlist('lojas_ativas')
+    selecionados_raw = request.form.getlist('selecionados')
+
+    resultado = comparar(produto)
+    produtos_pdf = list(resultado['produtos'])
+    if lojas_filtro:
+        permitidas = set(lojas_filtro)
+        filtrados_loja = [p for p in produtos_pdf if p.get('site') in permitidas]
+        if filtrados_loja:
+            produtos_pdf = filtrados_loja
+    escolhidos = _filtrar_selecionados_pdf(produtos_pdf, selecionados_raw)
+    caminho_pdf = gerar_pdf(
+        produto,
+        escolhidos if escolhidos is not None else produtos_pdf,
+        solicitante,
+        limite=len(escolhidos) if escolhidos is not None else limite,
+        curar=escolhidos is None,
+    )
     return send_file(caminho_pdf, as_attachment=True,
                      download_name=os.path.basename(caminho_pdf),
                      mimetype='application/pdf')
@@ -576,8 +682,8 @@ def gerar_pdf_historico(indice):
         return redirect(url_for('orcamentos'))
     item        = historico[indice]
     produto     = item['produto']
-    solicitante = request.form.get('solicitante', '')
-    resultado   = comparar(produto, forcar_busca=False)
+    solicitante = request.form.get('solicitante', '') or current_user.nome
+    resultado   = ler_cache_historico(produto) or comparar(produto, forcar_busca=False)
     caminho_pdf = gerar_pdf(produto, resultado['produtos'], solicitante)
     return send_file(caminho_pdf, as_attachment=True,
                      download_name=os.path.basename(caminho_pdf),

@@ -6,9 +6,11 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from .driver_manager import (
     obter_driver_path, aplicar_binary_location, aplicar_perfil_temporario,
-    aplicar_flags_economia_memoria, SELENIUM_SEMAPHORE, versao_principal_chrome
+    aplicar_flags_economia_memoria, SELENIUM_SEMAPHORE, versao_principal_chrome,
+    limpar_perfil_temporario,
 )
 from .errors import BloqueioLoja, pagina_com_bloqueio
+from urllib.parse import quote_plus
 import time
 import re
 
@@ -39,18 +41,19 @@ def _buscar_terabyte(produto):
     aplicar_perfil_temporario(options)
     aplicar_flags_economia_memoria(options)
 
-    driver = webdriver.Chrome(
-        service=Service(obter_driver_path()),
-        options=options
-    )
-    driver.execute_script(
-        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-    )
-
+    driver = None
     produtos = []
 
     try:
-        url = f"https://www.terabyteshop.com.br/busca?str={produto.replace(' ', '+')}"
+        driver = webdriver.Chrome(
+            service=Service(obter_driver_path()),
+            options=options
+        )
+        driver.set_page_load_timeout(35)
+        driver.execute_script(
+            "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+        )
+        url = f"https://www.terabyteshop.com.br/busca?str={quote_plus(produto.strip())}"
         print(f"[Terabyte] Acessando: {url}")
         driver.get(url)
 
@@ -182,7 +185,12 @@ def _buscar_terabyte(produto):
         print(f"[Terabyte] Erro geral: {e}")
 
     finally:
-        driver.quit()
+        if driver:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+        limpar_perfil_temporario(options)
 
     print(f"[Terabyte] {len(produtos)} produtos extraídos")
     return produtos

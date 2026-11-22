@@ -200,7 +200,7 @@ def desativar(monitoramento_id):
     return redirect(url_for("monitoramento.listar"))
 
 
-@monitoramento_bp.route("/monitoramentos/alertas/<int>alerta_id>/ler", methods=["POST"])
+@monitoramento_bp.route("/monitoramentos/alertas/<int:alerta_id>/ler", methods=["POST"])
 @login_required
 def marcar_como_lido(alerta_id):
     alerta = (

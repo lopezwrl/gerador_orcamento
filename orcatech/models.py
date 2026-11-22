@@ -46,7 +46,7 @@ class Usuario(UserMixin, db.Model):
     departamento_id = db.Column(
         db.Integer, db.ForeignKey("departamentos.id"), nullable=True, index=True
     )
-    criado_em = db.Column(db.DateTime, default=datetime.utcnow)
+    criado_em = db.Column(db.DateTime, default=_utcnow)
 
     orcamentos = db.relationship("Orcamento", back_populates="usuario", foreign_keys="Orcamento.usuario_id")
     departamento = db.relationship("Departamento", back_populates="usuarios")
@@ -74,7 +74,7 @@ class Fornecedor(db.Model):
     site = db.Column(db.String(255))
     contato = db.Column(db.String(255))
     ativo = db.Column(db.Boolean, nullable=False, default=True)
-    criado_em = db.Column(db.DateTime, default=datetime.utcnow)
+    criado_em = db.Column(db.DateTime, default=_utcnow)
 
     cotacoes = db.relationship("Cotacao", back_populates="fornecedor")
 
@@ -121,7 +121,7 @@ class ProdutoBusca(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nome_pesquisado = db.Column(db.String(255), nullable=False, index=True)
     especificacoes = db.Column(db.JSON)  # RAM, armazenamento, tela, etc. extraídos via regex
-    criado_em = db.Column(db.DateTime, default=datetime.utcnow)
+    criado_em = db.Column(db.DateTime, default=_utcnow)
 
     cotacoes = db.relationship("Cotacao", back_populates="produto_busca")
 
@@ -145,7 +145,7 @@ class Cotacao(db.Model):
     prazo_entrega = db.Column(db.String(80))
     forma_pagamento = db.Column(db.String(120))  # ex: "Pix / Cartão em até 12x"
     origem = db.Column(db.String(20), nullable=False, default="scraping")  # "scraping" | "manual"
-    coletado_em = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    coletado_em = db.Column(db.DateTime, default=_utcnow, index=True)
 
     produto_busca = db.relationship("ProdutoBusca", back_populates="cotacoes")
     fornecedor = db.relationship("Fornecedor", back_populates="cotacoes")
@@ -178,8 +178,8 @@ class Orcamento(db.Model):
     share_revogado = db.Column(
         db.Boolean, nullable=False, default=False, server_default=false()
     )
-    criado_em = db.Column(db.DateTime, default=datetime.utcnow)
-    atualizado_em = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    criado_em = db.Column(db.DateTime, default=_utcnow)
+    atualizado_em = db.Column(db.DateTime, default=_utcnow, onupdate=_utcnow)
 
     usuario = db.relationship("Usuario", back_populates="orcamentos", foreign_keys=[usuario_id])
     departamento = db.relationship("Departamento", back_populates="orcamentos")
@@ -238,7 +238,7 @@ class OrcamentoItem(db.Model):
     snapshot_preco_unit = db.Column(db.Numeric(12, 2))
     snapshot_frete = db.Column(db.Numeric(12, 2))
     snapshot_link = db.Column(db.String(500))
-    criado_em = db.Column(db.DateTime, default=datetime.utcnow)
+    criado_em = db.Column(db.DateTime, default=_utcnow)
 
     orcamento = db.relationship("Orcamento", back_populates="itens")
     produto_busca = db.relationship("ProdutoBusca")
@@ -296,7 +296,7 @@ class Aprovacao(db.Model):
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=False)
     decisao = db.Column(db.String(20), nullable=False)  # "aprovado" | "reprovado"
     comentario = db.Column(db.Text)
-    decidido_em = db.Column(db.DateTime, default=datetime.utcnow)
+    decidido_em = db.Column(db.DateTime, default=_utcnow)
 
     orcamento = db.relationship("Orcamento", back_populates="aprovacoes")
     usuario = db.relationship("Usuario")
@@ -314,7 +314,7 @@ class OrcamentoHistorico(db.Model):
     status_para = db.Column(db.String(30), nullable=False)
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuarios.id"), nullable=False)
     comentario = db.Column(db.Text)
-    criado_em = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    criado_em = db.Column(db.DateTime, nullable=False, default=_utcnow)
 
     orcamento = db.relationship("Orcamento", back_populates="historico")
     usuario = db.relationship("Usuario")
@@ -329,7 +329,7 @@ class EnvioEmail(db.Model):
     destinatario = db.Column(db.String(254), nullable=False)
     sucesso = db.Column(db.Boolean)
     erro = db.Column(db.Text)
-    criado_em = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    criado_em = db.Column(db.DateTime, nullable=False, default=_utcnow, index=True)
 
     orcamento = db.relationship("Orcamento", back_populates="envios_email")
     usuario = db.relationship("Usuario")

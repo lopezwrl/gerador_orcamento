@@ -33,12 +33,15 @@ def email_valido(endereco):
     )
 
 
-def _contar_envios_recentemente(orcamento_id, limite_horas=1):
+def _contar_envios_recentemente(orcamento_id, usuario_id=None, limite_horas=1):
     desde = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=limite_horas)
-    return EnvioEmail.query.filter(
+    query = EnvioEmail.query.filter(
         EnvioEmail.orcamento_id == orcamento_id,
         EnvioEmail.criado_em >= desde,
-    ).count()
+    )
+    if orcamento_id is None and usuario_id is not None:
+        query = query.filter(EnvioEmail.usuario_id == usuario_id)
+    return query.count()
 
 
 def enfileirar_email(
@@ -64,7 +67,7 @@ def enfileirar_email(
 
     with _fila_lock, app.app_context():
         limite = app.config["ORCAMENTO_MAX_EMAILS_HORA"]
-        if _contar_envios_recentemente(orcamento_id) >= limite:
+        if _contar_envios_recentemente(orcamento_id, usuario_id=usuario_id) >= limite:
             raise LimiteEnviosAtingido(
                 f"Limite de {limite} envios por orçamento por hora atingido."
             )
@@ -238,15 +241,24 @@ def notificar_aprovadores(app, orcamento_id):
         orcamento = db.session.get(Orcamento, orcamento_id)
         if not orcamento:
             return
-        destinatarios = (
-            Usuario.query.filter(
-                Usuario.ativo.is_(True),
-                Usuario.papel.in_(("admin", "aprovador")),
-                Usuario.id != orcamento.usuario_id,
+        if app.config.get("FEATURE_EMPRESARIAL_ENABLED", False):
+            from .empresarial_service import aprovadores_do_orcamento
+
+            destinatarios = [
+                usuario
+                for usuario in aprovadores_do_orcamento(orcamento)
+                if usuario.id != orcamento.usuario_id
+            ]
+        else:
+            destinatarios = (
+                Usuario.query.filter(
+                    Usuario.ativo.is_(True),
+                    Usuario.papel.in_(("admin", "aprovador")),
+                    Usuario.id != orcamento.usuario_id,
+                )
+                .order_by(Usuario.id)
+                .all()
             )
-            .order_by(Usuario.id)
-            .all()
-        )
         solicitante_id = orcamento.usuario_id
         destinatarios_email = [usuario.email for usuario in destinatarios]
     for email in destinatarios_email:

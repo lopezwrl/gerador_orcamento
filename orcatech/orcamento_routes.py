@@ -60,9 +60,15 @@ aprovacoes_bp = Blueprint("aprovacoes", __name__)
 
 @orcamento_bp.app_context_processor
 def injetar_carrinho_count():
-    """Disponibiliza `carrinho_count` (nº de itens do rascunho) em todos os templates."""
+    """Disponibiliza `carrinho_count` e `carrinho_qtds` em todos os templates."""
     orc = get_orcamento_ativo(criar_se_nao_existir=False)
-    return {"carrinho_count": len(orc.itens) if orc else 0}
+    if not orc:
+        return {"carrinho_count": 0, "carrinho_qtds": {}}
+    qtds = {}
+    for item in orc.itens:
+        chave = f"{(item.nome_produto or '')[:255]}|{item.fornecedor_nome}"
+        qtds[chave] = qtds.get(chave, 0) + (item.quantidade or 0)
+    return {"carrinho_count": len(orc.itens), "carrinho_qtds": qtds}
 
 
 def _item_do_usuario(item_id):
